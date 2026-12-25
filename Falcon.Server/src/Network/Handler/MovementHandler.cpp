@@ -8,6 +8,7 @@
 #include "World/Actor/RideSystem.h"
 #include "World/Actor/Vehicle/BoatActor.h"
 #include "World/Actor/Vehicle/MinecartActor.h"
+#include "World/Actor/Player/PlayerAchievements.h"
 #include "World/Actor/Player/ServerPlayer.h"
 #include "World/Level/Block/Block.h"
 #include "World/Level/Block/FrostedIceBlock.h"
@@ -373,6 +374,9 @@ bool MovementHandler::tickFluidEffects(ServerNetworkHandler &owner, ServerPlayer
     if (contact.lava || fireContact.fire)
         ignitePlayer(owner, player, contact.lava ? contact.lavaBlock : fireContact.fireBlock);
 
+    if (contact.lava && fireResistance)
+        PlayerAchievements::award(owner, player, AchievementId::StayinFrosty);
+
     if (!creative && !fireResistance) {
         if (contact.lava)
             owner.hurtActor(player, 4.0f, "death.attack.lava", contact.lavaBlock);
@@ -655,7 +659,8 @@ void MovementHandler::handlePlayerAuthInput(ServerNetworkHandler &owner, const N
                 owner.getScriptEngine().onItemStartUseOn(player, position, action.mFace);
         } else if (action.mAction == PlayerActionType::StopItemUseOn) {
             const Vector3i &position = action.mBlockPosition;
-            if (owner.getLevelFor(player).peekBlockPtr(position.x, position.y, position.z) != nullptr)
+            if (BlockActionHandler::canInteractWithBlock(player, position)
+                && owner.getLevelFor(player).peekBlockPtr(position.x, position.y, position.z) != nullptr)
                 owner.getScriptEngine().onItemStopUseOn(player, position);
         }
     }
