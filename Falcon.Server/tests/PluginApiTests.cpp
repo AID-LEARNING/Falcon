@@ -14,6 +14,7 @@
 #include "Network/ServerNetworkHandler.h"
 #include "Falcon/Plugin/PluginContainers.h"
 #include "Protocol/Packets/AvailableCommandsPacket.h"
+#include "Protocol/Packets/InventoryContentPacket.h"
 #include "Protocol/Packets/VirtualContainerClosePacket.h"
 #include "Protocol/Packets/VirtualContainerOpenPacket.h"
 #include "Protocol/Types/ItemDefinition.h"
@@ -1185,6 +1186,15 @@ namespace {
                         == FALCON_CONTAINER_INVALID,
                 "a title past the limit was taken");
 
+        // what a closed wrapper of another language sends
+        require(api.containerSize(nullptr) == 0 && api.containerItem(nullptr, 0) == nullptr
+                        && api.containerSetItem(nullptr, 0, nullptr) == 0
+                        && api.containerDestroy(handle, nullptr) == 0
+                        && api.playerCloseContainer(viewer, nullptr) == 0
+                        && api.playerOpenContainer(handle, viewer, nullptr, "", nullptr, nullptr)
+                                   == FALCON_CONTAINER_INVALID,
+                "a null container did something");
+
         std::vector<std::string> titles;
         uint64_t session = 0;
         fixture.owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &, std::string &data) {
@@ -1213,11 +1223,16 @@ namespace {
                         && inventories.getContainer()->getContainerItem(53).mCount == 5,
                 "item stack requests do not reach the container");
         require(open() == FALCON_CONTAINER_SCREEN_OPEN, "a second screen opened over the first");
+        const FalconWindowDescriptor over{0, FalconBlockPos{2, 102, 2}, -1, 0, nullptr, nullptr};
+        require(api.playerOpenContainerWindow(handle, viewer, container, &over) == 0,
+                "a window opened over a virtual screen");
 
         require(api.playerCloseContainer(viewer, container) == 1, "the screen was not asked to close");
         require(api.playerCloseContainer(viewer, container) == 0, "a closing screen was asked again");
         require(closes.empty(), "the close handler ran before the client's answer");
         require(open() == FALCON_CONTAINER_PREVIOUS_SCREEN_CLOSING, "a screen opened over a closing one");
+        require(api.playerOpenContainerWindow(handle, viewer, container, &over) == 0,
+                "a window opened over a closing virtual screen");
         answer();
         require(closes == std::vector<uint32_t>{FALCON_CONTAINER_CLOSED_BY_SERVER}, "the close reason is wrong");
         closes.clear();
@@ -1249,6 +1264,90 @@ namespace {
 
         fixture.owner.getNetworkHandler().setOutboundFilter(nullptr);
         fixture.player->setSpawnChunksReady(ready);
+    }
+
+    // the second player stays in the fixture: run last
+    void sharedContainer(const FalconServerApi &api, Fixture &fixture) {
+        const NetworkIdentifier secondId("second", 2);
+        ServerPlayer &second = fixture.owner.getPlayers().try_emplace(secondId, secondId, 7002).first->second;
+        second.setName("Second");
+        second.getAttributes() = ActorAttributes::createPlayerDefaults();
+        second.moveToLevel(*fixture.level);
+        second.setLoginState(ServerPlayer::LoginState::Spawned);
+        second.setPosition(Vector3f(3.5f, 100.0f, 2.5f));
+        second.getInventoryManager().attach(&second, &fixture.owner);
+        second.setSpawnChunksReady(true);
+        fixture.player->setSpawnChunksReady(true);
+        // an earlier test left them dead
+        fixture.player->setDead(false);
+        fixture.player->setHealth(20.0f);
+
+        LoadedPlugin owned;
+        owned.mDescription.mName = "Shared";
+        owned.mEnabled = true;
+        FalconPlugin *handle = PluginManager::toHandle(owned);
+        FalconPlayer *firstViewer = fixture.playerHandle();
+        FalconPlayer *secondViewer = reinterpret_cast<FalconPlayer *>(&second);
+        InventoryManager &firstScreen = fixture.player->getInventoryManager();
+        InventoryManager &secondScreen = second.getInventoryManager();
+
+        std::vector<int> shownToSecond;
+        uint64_t firstSession = 0;
+        fixture.owner.getNetworkHandler().setOutboundFilter([&](const NetworkIdentifier &id, std::string &data) {
+            ReadOnlyBinaryStream header(data);
+            unsigned char sender = 0, client = 0;
+            const MinecraftPacketIds kind = Packet::peekId(header, sender, client);
+            ReadOnlyBinaryStream stream(data);
+            if (kind == MinecraftPacketIds::InventoryContent && id == secondId) {
+                InventoryContentPacket content;
+                content.readHeader(stream);
+                content.read(stream, fixture.owner.getCodecContext());
+                if (content.mContents.size() == 27)
+                    shownToSecond.push_back(content.mContents[4].mCount);
+            } else if (kind == MinecraftPacketIds::VirtualContainerOpen && !(id == secondId)) {
+                VirtualContainerOpenPacket open;
+                open.readHeader(stream);
+                open.read(stream, fixture.owner.getCodecContext());
+                firstSession = open.mSessionId;
+            }
+            return false;
+        });
+
+        FalconContainer *container = api.containerCreate(handle, 27);
+        std::vector<uint32_t> firstCloses, secondCloses;
+        require(api.playerOpenContainer(handle, firstViewer, container, "Shared", &containerClosed, &firstCloses)
+                                == FALCON_CONTAINER_OPENED
+                        && api.playerOpenContainer(handle, secondViewer, container, "Shared", &containerClosed,
+                                                   &secondCloses)
+                                   == FALCON_CONTAINER_OPENED,
+                "two players could not open the same container");
+
+        // the container the item stack requests of the first player act on
+        firstScreen.getContainer()->setContainerItem(4, fixture.owner.createItemStack("minecraft:diamond", 7));
+        shownToSecond.clear();
+        firstScreen.flushOpenContainer();
+        secondScreen.flushOpenContainer();
+        require(shownToSecond == std::vector<int>{7}, "the other viewer did not receive the change");
+
+        require(api.playerCloseContainer(firstViewer, container) == 1, "the first screen was not asked to close");
+        firstScreen.onClientCloseVirtualContainer(firstSession, VirtualContainerCloseCause::UserClosed);
+        require(firstCloses.size() == 1 && firstScreen.getVirtualContainer() == nullptr,
+                "the first screen did not close");
+        require(secondCloses.empty() && secondScreen.getContainer() != nullptr
+                        && api.containerSize(container) == 27,
+                "closing one viewer closed the other");
+
+        shownToSecond.clear();
+        secondScreen.getContainer()->setContainerItem(4, fixture.owner.createItemStack("minecraft:diamond", 3));
+        secondScreen.flushOpenContainer();
+        FalconItem *left = api.containerItem(container, 4);
+        require(shownToSecond == std::vector<int>{3} && api.itemCount(left) == 3,
+                "the remaining viewer can no longer use the container");
+        api.itemDestroy(left);
+
+        PluginContainers::getInstance().removePlugin(owned);
+        require(secondCloses.size() == 1 && firstCloses.size() == 1, "a close handler did not run once");
+        fixture.owner.getNetworkHandler().setOutboundFilter(nullptr);
     }
 
     void wasmWindowsAndMetadata(Fixture &fixture) {
@@ -1316,12 +1415,12 @@ namespace {
 
     void wasmContainers(Fixture &fixture) {
         constexpr char module[] = R"((module
-          (import "falcon:plugin/server@1.1.3" "find-player" (func $find (param i32 i32 i32)))
-          (import "falcon:plugin/players@1.1.3" "container-create" (func $create (param i32) (result i32)))
-          (import "falcon:plugin/players@1.1.3" "container-size" (func $size (param i32) (result i32)))
-          (import "falcon:plugin/players@1.1.3" "player-open-container"
+          (import "falcon:plugin/server@1.1.4" "find-player" (func $find (param i32 i32 i32)))
+          (import "falcon:plugin/players@1.1.4" "container-create" (func $create (param i32) (result i32)))
+          (import "falcon:plugin/players@1.1.4" "container-size" (func $size (param i32) (result i32)))
+          (import "falcon:plugin/players@1.1.4" "player-open-container"
             (func $open (param i64 i32 i32 i32 i32 i32 i32) (result i32)))
-          (import "falcon:plugin/players@1.1.3" "player-set-name-tag"
+          (import "falcon:plugin/players@1.1.4" "player-set-name-tag"
             (func $tag (param i64 i32 i32) (result i32)))
           (memory (export "memory") 1)
           (data (i32.const 128) "Tester")
@@ -1330,7 +1429,7 @@ namespace {
           (global $player (mut i64) (i64.const 0))
           (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
             (i32.const 256))
-          (func (export "falcon:plugin/plugin@1.1.3#on-enable") (result i32)
+          (func (export "falcon:plugin/plugin@1.1.4#on-enable") (result i32)
             (local $container i32)
             (call $find (i32.const 128) (i32.const 6) (i32.const 0))
             (global.set $player (i64.load (i32.const 8)))
@@ -1343,7 +1442,7 @@ namespace {
               (then (return (i32.const 0))))
             (i32.eqz (call $open (global.get $player) (local.get $container)
               (i32.const 1) (i32.const 144) (i32.const 4) (i32.const 1) (i32.const 7))))
-          (func (export "falcon:plugin/plugin@1.1.3#on-container-close") (param $handler i32) (param $who i64) (param $reason i32)
+          (func (export "falcon:plugin/plugin@1.1.4#on-container-close") (param $handler i32) (param $who i64) (param $reason i32)
             (if (i32.and (i32.eq (local.get $handler) (i32.const 7))
                   (i32.and (i64.eq (local.get $who) (global.get $player)) (i32.eqz (local.get $reason))))
               (then (drop (call $tag (local.get $who) (i32.const 176) (i32.const 16))))))))";
@@ -2206,6 +2305,7 @@ namespace {
         scriptParity(api, fixture);
         handleSafety(api, fixture);
         schedulerLifecycle(api, fixture);
+        sharedContainer(api, fixture);
     }
 }
 

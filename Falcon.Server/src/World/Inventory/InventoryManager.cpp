@@ -1592,7 +1592,7 @@ int InventoryManager::openPluginWindow(std::shared_ptr<Container> container, Con
                                       const Vector3i &position, int64_t actorId, std::function<void(int)> onClosed) {
     if (container == nullptr || mPlayer == nullptr || mSender == nullptr || mOwner == nullptr)
         return CONTAINER_ID_NONE;
-    if (mWindowKind != WindowKind::None || mHasPendingCloseWindow)
+    if (_hasOpenWindow())
         return CONTAINER_ID_NONE;
 
     const int windowId = _getNewWindowId();
