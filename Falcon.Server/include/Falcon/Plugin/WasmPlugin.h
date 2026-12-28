@@ -328,7 +328,7 @@ public:
     // pointer and length at index and index + 1
     bool string(size_t index, std::string &out);
 
-    bool stringList(uint32_t address, uint32_t count, std::vector<std::string> &out);
+    bool stringList(uint32_t address, uint32_t count, std::vector<std::string> &out, uint32_t maxBytes = UINT32_MAX);
 
     bool lower(const void *data, size_t size, uint32_t alignment, uint32_t &address);
 

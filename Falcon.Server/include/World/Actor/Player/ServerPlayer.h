@@ -48,6 +48,7 @@
 #include "World/Actor/Player/PlayerBossBars.h"
 #include "World/Actor/Player/PlayerDefinition.h"
 #include "World/Actor/Player/PlayerRaidState.h"
+#include "World/Scores/PlayerScoreboard.h"
 #include "World/Actor/Player/SimulatedPlayerController.h"
 #include "World/Actor/Movement/MovementConstants.h"
 #include "Protocol/Types/StartGameTypes.h"
@@ -441,6 +442,8 @@ public:
     }
 
     void setScale(float scale) {
+        if (mSpatialIndexDirty != nullptr)
+            *mSpatialIndexDirty = true;
         mScale = scale;
         mHasSimulatedBox = false;
     }
@@ -949,6 +952,10 @@ public:
 
     PlayerBossBars &getBossBars() {
         return mBossBars;
+    }
+
+    PlayerScoreboard &getPersonalScoreboard() {
+        return mPersonalScoreboard;
     }
 
     DebugHud &getDebugHud() {
@@ -1902,6 +1909,7 @@ private:
     float mDefinitionScale = 1.0f;
     PlayerRaidState mRaidState;
     PlayerBossBars mBossBars;
+    PlayerScoreboard mPersonalScoreboard;
     PlayerAchievements mAchievements;
     UnlockedRecipesServerComponent *mUnlockedRecipes = nullptr;
     bool mHiddenHudElements[HUD_ELEMENT_COUNT] = {};
