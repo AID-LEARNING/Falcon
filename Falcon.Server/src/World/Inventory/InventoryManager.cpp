@@ -1684,7 +1684,7 @@ bool InventoryManager::closeVirtualContainer(VirtualContainerCloseReason reason)
 
 // a closure the server asked for keeps its reason; otherwise a busy or unready client is UserBusy
 void InventoryManager::onClientCloseVirtualContainer(uint64_t sessionId, VirtualContainerCloseCause cause) {
-    if (mVirtualContainer == nullptr || sessionId != mVirtualSessionId)
+    if (!isVirtualSession(sessionId))
         return;
     if (mVirtualClosing)
         _finishVirtualContainer(mVirtualCloseReason);

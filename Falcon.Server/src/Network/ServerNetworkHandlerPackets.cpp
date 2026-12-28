@@ -947,7 +947,8 @@ void ServerNetworkHandler::handle(const NetworkIdentifier &id, const VirtualCont
     player->markActive(mCurrentTick);
     // the client opens no other container screen, stays busy, until this answer; before the close handlers: they may
     // open the next one
-    if (packet.mKind == VirtualContainerCloseKind::Closed) {
+    if (packet.mKind == VirtualContainerCloseKind::Closed
+        && player->getInventoryManager().isVirtualSession(packet.mSessionId)) {
         VirtualContainerClosePacket confirmed;
         confirmed.mSessionId = packet.mSessionId;
         confirmed.mKind = VirtualContainerCloseKind::Confirmed;

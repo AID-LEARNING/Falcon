@@ -222,11 +222,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         sent.clear();
         clientCloses(owner, id, 2, VirtualContainerCloseKind::Closed, VirtualContainerCloseCause::UserClosed);
         require(inventory.getVirtualContainer() != nullptr, "the close of another session was taken");
-        // answered all the same: the client waits for that session too, and the open one keeps its own handshake
-        const std::vector<VirtualContainerClosePacket> unrelated = sentOf<VirtualContainerClosePacket>(owner, sent);
-        require(unrelated.size() == 1 && unrelated[0].mSessionId == 2
-                        && unrelated[0].mKind == VirtualContainerCloseKind::Confirmed,
-                "the close of another session was not answered for that session");
+        require(sentOf<VirtualContainerClosePacket>(owner, sent).empty(), "the close of another session was answered");
         sent.clear();
         clientCloses(owner, id, 1, VirtualContainerCloseKind::Closed, VirtualContainerCloseCause::UserClosed);
         const std::vector<VirtualContainerClosePacket> confirmed = sentOf<VirtualContainerClosePacket>(owner, sent);

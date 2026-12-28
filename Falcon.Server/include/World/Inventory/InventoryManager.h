@@ -234,6 +234,11 @@ public:
         return mVirtualContainer.get();
     }
 
+    // whether the client can still close that screen: it is open, or closing
+    bool isVirtualSession(uint64_t sessionId) const {
+        return mVirtualContainer != nullptr && mVirtualSessionId == sessionId;
+    }
+
     // the open screen's container, kept alive while a request runs through it; null while it closes
     std::shared_ptr<VirtualContainer> getOpenVirtualContainer() const {
         return mVirtualClosing ? nullptr : mVirtualContainer;
