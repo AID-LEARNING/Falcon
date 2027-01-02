@@ -870,87 +870,33 @@ float PropertiesSettings::getServerAuthoritativeBlockBreakingRangeScalar() const
 }
 
 TransportLayer PropertiesSettings::getTransportLayer() const {
-    return mValues->mTransport == "nethernet" ? TransportLayer::NetherNet : TransportLayer::Unknown;
+    return mValues->mTransport;
 }
 
 GameType PropertiesSettings::getGameType() const {
-    const std::string &value = mValues->mGameMode;
-
-    if (value == "creative")
-        return GameType::Creative;
-    if (value == "adventure")
-        return GameType::Adventure;
-    if (value == "spectator")
-        return GameType::Spectator;
-
-    return GameType::Survival;
+    return mValues->mGameMode;
 }
 
 Difficulty PropertiesSettings::getDifficulty() const {
-    const std::string &value = mValues->mDifficulty;
-
-    if (value == "peaceful")
-        return Difficulty::Peaceful;
-    if (value == "normal")
-        return Difficulty::Normal;
-    if (value == "hard")
-        return Difficulty::Hard;
-
-    return Difficulty::Easy;
+    return mValues->mDifficulty;
 }
 
 PlayerPermission PropertiesSettings::getDefaultPlayerPermissionLevel() const {
-    const std::string &value = mValues->mDefaultPlayerPermissionLevel;
-
-    if (value == "visitor")
-        return PlayerPermission::Visitor;
-    if (value == "operator")
-        return PlayerPermission::Operator;
-
-    return PlayerPermission::Member;
+    return mValues->mDefaultPlayerPermissionLevel;
 }
 
-// the highest rank /op may grant; a rank above it stays reachable by hand-editing the op list
 CommandPermission PropertiesSettings::getMaxOpPermissionLevel() const {
-    const std::string &value = mValues->mOpPermissionLevel;
-
-    if (value == "admin")
-        return CommandPermission::Admin;
-    if (value == "host")
-        return CommandPermission::Host;
-    if (value == "owner")
-        return CommandPermission::Owner;
-
-    return CommandPermission::GameDirectors;
+    return mValues->mOpPermissionLevel;
 }
 
 ContentLogLevel PropertiesSettings::getContentLogLevel() const {
-    const std::string &value = mValues->mContentLogLevel;
-
-    if (value == "error")
-        return ContentLogLevel::Error;
-    if (value == "warning")
-        return ContentLogLevel::Warning;
-    if (value == "verbose")
-        return ContentLogLevel::Verbose;
-
-    return ContentLogLevel::Info;
+    return mValues->mContentLogLevel;
 }
 
 NetworkSettingsPacket::CompressionAlgorithm PropertiesSettings::getCompressionAlgorithm() const {
-    if (mValues->mCompressionAlgorithm == "snappy")
-        return NetworkSettingsPacket::CompressionAlgorithm::Snappy;
-
-    return NetworkSettingsPacket::CompressionAlgorithm::ZLib;
+    return mValues->mCompressionAlgorithm;
 }
 
 ChatRestrictionLevel PropertiesSettings::getChatRestrictionLevel() const {
-    const std::string &value = mValues->mChatRestriction;
-
-    if (value == "Dropped")
-        return ChatRestrictionLevel::Dropped;
-    if (value == "Disabled")
-        return ChatRestrictionLevel::Disabled;
-
-    return ChatRestrictionLevel::None;
+    return mValues->mChatRestriction;
 }

@@ -1,9 +1,36 @@
 #pragma once
 
+#include "Server/PropertiesSettings.h"
+
 #include <falcon/ConfigStruct.hpp>
 
 #include <limits>
 #include <string>
+
+FALCON_CONFIG_ENUM(GameType, {GameType::Survival, "survival"}, {GameType::Creative, "creative"},
+                   {GameType::Adventure, "adventure"}, {GameType::Spectator, "spectator"})
+
+FALCON_CONFIG_ENUM(Difficulty, {Difficulty::Peaceful, "peaceful"}, {Difficulty::Easy, "easy"},
+                   {Difficulty::Normal, "normal"}, {Difficulty::Hard, "hard"})
+
+FALCON_CONFIG_ENUM(PlayerPermission, {PlayerPermission::Visitor, "visitor"}, {PlayerPermission::Member, "member"},
+                   {PlayerPermission::Operator, "operator"})
+
+FALCON_CONFIG_ENUM(CommandPermission, {CommandPermission::GameDirectors, "operator"},
+                   {CommandPermission::Admin, "admin"}, {CommandPermission::Host, "host"},
+                   {CommandPermission::Owner, "owner"})
+
+FALCON_CONFIG_ENUM(ContentLogLevel, {ContentLogLevel::Error, "error"}, {ContentLogLevel::Warning, "warning"},
+                   {ContentLogLevel::Info, "info"}, {ContentLogLevel::Verbose, "verbose"})
+
+FALCON_CONFIG_ENUM(NetworkSettingsPacket::CompressionAlgorithm,
+                   {NetworkSettingsPacket::CompressionAlgorithm::ZLib, "zlib"},
+                   {NetworkSettingsPacket::CompressionAlgorithm::Snappy, "snappy"})
+
+FALCON_CONFIG_ENUM(ChatRestrictionLevel, {ChatRestrictionLevel::None, "None"},
+                   {ChatRestrictionLevel::Dropped, "Dropped"}, {ChatRestrictionLevel::Disabled, "Disabled"})
+
+FALCON_CONFIG_ENUM(TransportLayer, {TransportLayer::NetherNet, "nethernet"})
 
 // the settings of server.properties, in the order of the generated file; a description is one line of plain words,
 // written above its key. PropertiesSettings reads and writes the file
@@ -18,17 +45,15 @@ struct ServerProperties : falcon::ConfigStruct<ServerProperties> {
                   falcon::Default{"en_US"})
     std::string mLanguage;
 
-    FALCON_CONFIG(mGameMode, "gamemode", "game mode players start in", falcon::Default{"survival"},
-                  falcon::Choices{"survival", "creative", "adventure", "spectator"})
-    std::string mGameMode;
+    FALCON_CONFIG(mGameMode, "gamemode", "game mode players start in", falcon::Default{GameType::Survival})
+    GameType mGameMode;
 
     FALCON_CONFIG(mForceGameMode, "force-gamemode",
                   "on, players are put back into the server's game mode at every join", falcon::Default{false})
     bool mForceGameMode;
 
-    FALCON_CONFIG(mDifficulty, "difficulty", "world difficulty", falcon::Default{"easy"},
-                  falcon::Choices{"peaceful", "easy", "normal", "hard"})
-    std::string mDifficulty;
+    FALCON_CONFIG(mDifficulty, "difficulty", "world difficulty", falcon::Default{Difficulty::Easy})
+    Difficulty mDifficulty;
 
     FALCON_CONFIG(mAllowCheats, "allow-cheats",
                   "on, cheat commands are available to players allowed to use them, and nobody earns achievements",
@@ -144,13 +169,13 @@ struct ServerProperties : falcon::ConfigStruct<ServerProperties> {
     std::string mWorldsAutoload;
 
     FALCON_CONFIG(mDefaultPlayerPermissionLevel, "default-player-permission-level",
-                  "permission of the players who are not operators", falcon::Default{"member"},
-                  falcon::Choices{"visitor", "member", "operator"})
-    std::string mDefaultPlayerPermissionLevel;
+                  "permission of the players who are not operators", falcon::Default{PlayerPermission::Member})
+    PlayerPermission mDefaultPlayerPermissionLevel;
 
-    FALCON_CONFIG(mOpPermissionLevel, "op-permission-level", "highest rank /op may grant", falcon::Default{"operator"},
-                  falcon::Choices{"operator", "admin", "host", "owner"})
-    std::string mOpPermissionLevel;
+    // a rank above it stays reachable by hand-editing the op list
+    FALCON_CONFIG(mOpPermissionLevel, "op-permission-level", "highest rank /op may grant",
+                  falcon::Default{CommandPermission::GameDirectors})
+    CommandPermission mOpPermissionLevel;
 
     FALCON_CONFIG(mTexturePackRequired, "texturepack-required",
                   "on, players must accept the server's resource packs to join", falcon::Default{false})
@@ -180,8 +205,8 @@ struct ServerProperties : falcon::ConfigStruct<ServerProperties> {
     bool mContentLogConsoleOutputEnabled;
 
     FALCON_CONFIG(mContentLogLevel, "content-log-level", "least serious message written to the content log file",
-                  falcon::Default{"info"}, falcon::Choices{"error", "warning", "info", "verbose"})
-    std::string mContentLogLevel;
+                  falcon::Default{ContentLogLevel::Info})
+    ContentLogLevel mContentLogLevel;
 
     FALCON_CONFIG(mCompressionThreshold, "compression-threshold",
                   "size in bytes from which packets are compressed, 0 or 1 compresses them all", falcon::Default{1},
@@ -189,8 +214,8 @@ struct ServerProperties : falcon::ConfigStruct<ServerProperties> {
     int mCompressionThreshold;
 
     FALCON_CONFIG(mCompressionAlgorithm, "compression-algorithm", "algorithm compressing the packets",
-                  falcon::Default{"zlib"}, falcon::Choices{"zlib", "snappy"})
-    std::string mCompressionAlgorithm;
+                  falcon::Default{NetworkSettingsPacket::CompressionAlgorithm::ZLib})
+    NetworkSettingsPacket::CompressionAlgorithm mCompressionAlgorithm;
 
     FALCON_CONFIG(mAnyVersion, "any-version",
                   "on, clients of other protocol versions may join; only with allow-unofficial-clients on too",
@@ -200,8 +225,8 @@ struct ServerProperties : falcon::ConfigStruct<ServerProperties> {
     FALCON_CONFIG(mChatRestriction, "chat-restriction",
                   "what clients are told about chat: None leaves it open, Dropped drops the players' messages, Disabled "
                   "hides it; the server itself drops nothing",
-                  falcon::Default{"None"}, falcon::Choices{"None", "Dropped", "Disabled"})
-    std::string mChatRestriction;
+                  falcon::Default{ChatRestrictionLevel::None})
+    ChatRestrictionLevel mChatRestriction;
 
     FALCON_CONFIG(mDisablePlayerInteraction, "disable-player-interaction",
                   "on, clients are told to ignore the other players when they interact with the world",
@@ -461,9 +486,9 @@ struct ServerProperties : falcon::ConfigStruct<ServerProperties> {
                   falcon::Range{1, 65536})
     int mWasmPluginDiskMb;
 
-    FALCON_CONFIG(mTransport, "transport", "network transport the players connect over", falcon::Default{"nethernet"},
-                  falcon::Choices{"nethernet"})
-    std::string mTransport;
+    FALCON_CONFIG(mTransport, "transport", "network transport the players connect over",
+                  falcon::Default{TransportLayer::NetherNet})
+    TransportLayer mTransport;
 
     FALCON_CONFIG(mSignalingCertificate, "signaling-certificate",
                   "Falcon only: PEM chain and key for https on the signaling port; the game tries https before http",
