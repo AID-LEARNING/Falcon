@@ -2,6 +2,7 @@
 
 #include "Core/Json/Json.h"
 
+#include <falcon/ConfigFile.hpp>
 #include <toml++/toml.hpp>
 #include <yaml.h>
 
@@ -875,6 +876,11 @@ std::string PluginConfigText::read(FalconConfigFormat format, const std::string 
     } catch (const std::exception &error) {
         return "{\"error\":" + json::quote(error.what()) + ",\"line\":0}";
     }
+}
+
+falcon::ConfigNode PluginConfigText::parse(FalconConfigFormat format, const std::string &text,
+                                           const std::string &name) {
+    return falcon::detail::configValues(read(format, text).c_str(), name);
 }
 
 std::string PluginConfigText::write(FalconConfigFormat format, const std::string &json) {

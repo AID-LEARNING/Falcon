@@ -1,5 +1,6 @@
 #pragma once
 
+#include <falcon/ConfigNode.hpp>
 #include <falcon/falcon_api.h>
 
 #include <string>
@@ -11,4 +12,7 @@ namespace PluginConfigText {
 
     // {"text":...} or {"error":...,"path":...}
     std::string write(FalconConfigFormat format, const std::string &json);
+
+    // for the files of the server itself; throws a falcon::ConfigError with the line, under that name
+    falcon::ConfigNode parse(FalconConfigFormat format, const std::string &text, const std::string &name);
 }

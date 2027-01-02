@@ -1,30 +1,32 @@
 #include "Falcon/Plugin/PluginDescription.h"
 
-#include "Core/Json/Json.h"
+#include "Falcon/Plugin/PluginConfigText.h"
 
 #include <falcon/falcon_api.h>
 
 #include <fstream>
 #include <iterator>
-#include <memory>
 
 namespace {
-    std::vector<std::string> readStrings(const json::Value &root, const char *key) {
-        std::vector<std::string> values;
-        const json::Value *list = root.get(key);
-        if (list == nullptr || !list->isArray())
-            return values;
-
-        for (const std::unique_ptr<json::Value> &entry: list->mArray) {
-            if (entry->isString() && !entry->mString.empty())
-                values.push_back(entry->mString);
+    // a plugin released with "authors": "Me" has always started: what is not a text or a list of texts counts as absent
+    void ignoreWrongOptions(falcon::ConfigNode &root) {
+        for (const falcon::ConfigLabel &label: PluginDescription::labels()) {
+            const falcon::ConfigNode *value = root.find(label.key);
+            if (value == nullptr || !label.fallback)
+                continue;
+            if (value->type() != label.type) {
+                root.remove(label.key);
+                continue;
+            }
+            if (!value->isList())
+                continue;
+            std::vector<std::string> texts;
+            for (const falcon::ConfigNode &item: value->items()) {
+                if (item.type() == falcon::ConfigNode::Type::String && !item.get<std::string>().empty())
+                    texts.push_back(item.get<std::string>());
+            }
+            root.set(label.key, texts);
         }
-        return values;
-    }
-
-    std::string readString(const json::Value &root, const char *key) {
-        const json::Value *value = root.get(key);
-        return value == nullptr ? std::string() : value->string();
     }
 
     bool isValidName(const std::string &name) {
@@ -89,21 +91,15 @@ bool PluginDescription::load(const std::string &path, PluginDescription &out, st
     }
 
     const std::string source((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    const std::unique_ptr<json::Value> root = json::parse(source);
-    if (root == nullptr || !root->isObject()) {
-        error = "plugin.json is not a valid JSON object";
+    try {
+        falcon::ConfigNode root = PluginConfigText::parse(FALCON_CONFIG_JSON, source, "plugin.json");
+        ignoreWrongOptions(root);
+        // keys of other tools are common there
+        out = read(root, true);
+    } catch (const falcon::ConfigError &problem) {
+        error = problem.what();
         return false;
     }
-
-    out.mName = readString(*root, "name");
-    out.mVersion = readString(*root, "version");
-    out.mMain = readString(*root, "main");
-    out.mRuntime = readString(*root, "runtime");
-    out.mDescription = readString(*root, "description");
-    out.mAuthors = readStrings(*root, "authors");
-    out.mDepend = readStrings(*root, "depend");
-    out.mSoftDepend = readStrings(*root, "softdepend");
-    out.mLoadBefore = readStrings(*root, "loadbefore");
 
     if (out.mRuntime.empty())
         out.mRuntime = "native";
@@ -116,19 +112,13 @@ bool PluginDescription::load(const std::string &path, PluginDescription &out, st
         error = "missing version or main";
         return false;
     }
-    const bool native = out.mRuntime == "native";
-    if (native && !parseApiVersion(readString(*root, "api-version"), out.mApiMajor, out.mApiMinor, out.mApiPatch)) {
+    const bool java = out.mRuntime == "java";
+    if (java && out.mJar.empty())
+        out.mJar = out.mName + ".jar";
+    if ((java || out.mRuntime == "native")
+        && !parseApiVersion(out.mApiVersion, out.mApiMajor, out.mApiMinor, out.mApiPatch)) {
         error = "invalid or missing api-version";
         return false;
-    }
-    if (out.mRuntime == "java") {
-        out.mJar = readString(*root, "jar");
-        if (out.mJar.empty())
-            out.mJar = out.mName + ".jar";
-        if (!parseApiVersion(readString(*root, "api-version"), out.mApiMajor, out.mApiMinor, out.mApiPatch)) {
-            error = "invalid or missing api-version";
-            return false;
-        }
     }
     return true;
 }
