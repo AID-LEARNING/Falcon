@@ -1,8 +1,11 @@
 #include "Server/PropertiesSettings.h"
 
+#include "Server/ServerProperties.h"
+
 #include <cctype>
 #include <cstdlib>
 #include <cmath>
+#include <deque>
 #include <fstream>
 #include <map>
 #include <set>
@@ -12,8 +15,6 @@
 #include <vector>
 
 namespace {
-    const int UNBOUNDED = 0x7FFFFFFF;
-
     bool isInteger(const std::string &value) {
         if (value.empty())
             return false;
@@ -53,6 +54,60 @@ namespace {
 
         return false;
     }
+
+    PropertyKind kindOf(const falcon::ConfigLabel &label) {
+        if (!label.choices.empty())
+            return PropertyKind::Enum;
+        switch (label.type) {
+            case falcon::ConfigNode::Type::Bool:
+                return PropertyKind::Bool;
+            case falcon::ConfigNode::Type::Integer:
+                return PropertyKind::Int;
+            case falcon::ConfigNode::Type::Double:
+                return PropertyKind::Float;
+            default:
+                return PropertyKind::String;
+        }
+    }
+
+    // a default as it stands in the file
+    std::string textOf(const falcon::ConfigNode &value) {
+        std::ostringstream text;
+        switch (value.type()) {
+            case falcon::ConfigNode::Type::Bool:
+                text << (value.get<bool>() ? "true" : "false");
+                break;
+            case falcon::ConfigNode::Type::Integer:
+                text << value.get<int64_t>();
+                break;
+            case falcon::ConfigNode::Type::Double:
+                text << value.get<double>();
+                break;
+            default:
+                text << value.get<std::string>();
+        }
+        return text.str();
+    }
+
+    std::string join(const std::vector<std::string> &values) {
+        std::string text;
+        for (const std::string &value: values)
+            text += (text.empty() ? "" : ",") + value;
+        return text;
+    }
+
+    std::vector<std::string> split(const std::string &list) {
+        std::vector<std::string> names;
+        std::stringstream stream(list);
+        std::string name;
+        while (std::getline(stream, name, ',')) {
+            const size_t first = name.find_first_not_of(" \t");
+            const size_t last = name.find_last_not_of(" \t");
+            if (first != std::string::npos)
+                names.push_back(name.substr(first, last - first + 1));
+        }
+        return names;
+    }
 }
 
 namespace {
@@ -68,239 +123,20 @@ namespace {
 }
 
 const std::vector<PropertyDefinition> &PropertiesSettings::getDefinitions() {
-    static const std::vector<PropertyDefinition> definitions = {
-            {"server-name", "Falcon Server", PropertyKind::String, 0, 0, nullptr,
-             "name shown in the server list"},
-            {"language", "en_US", PropertyKind::String, 0, 0, nullptr,
-             "language for server-side messages such as console replies. Players use their own game language"},
-            {"gamemode", "survival", PropertyKind::Enum, 0, 0, "survival,creative,adventure,spectator",
-             "game mode players start in"},
-            {"force-gamemode", "false", PropertyKind::Bool, 0, 0, nullptr,
-             "on, players are put back into the server's game mode at every join"},
-            {"difficulty", "easy", PropertyKind::Enum, 0, 0, "peaceful,easy,normal,hard",
-             "world difficulty"},
-            {"allow-cheats", "true", PropertyKind::Bool, 0, 0, nullptr,
-             "on, cheat commands are available to players allowed to use them, and nobody earns achievements"},
-            {"max-players", "10", PropertyKind::Int, 1, UNBOUNDED, nullptr,
-             "players connected at once, above it joins are refused"},
-            {"online-mode", "true", PropertyKind::Bool, 0, 0, nullptr,
-             "on, players must authenticate with Xbox Live; off, anyone can take any name, an operator's too"},
-            {"network-encryption", "true", PropertyKind::Bool, 0, 0, nullptr,
-             "on, the traffic of every client is encrypted after the login; off, only that of signed logins is"},
-            {"allow-list", "false", PropertyKind::Bool, 0, 0, nullptr,
-             "on, only the players of allowlist.json may join"},
-            {"server-port", "19132", PropertyKind::Int, 1, 65535, nullptr,
-             "port the players connect on"},
-            {"server-portv6", "19133", PropertyKind::Int, 1, 65535, nullptr,
-             "accepted for the files of the official server, no effect yet: Falcon listens on server-port alone"},
-            {"enable-redstone", "true", PropertyKind::Bool, 0, 0, nullptr,
-             "off, redstone stops simulating"},
-            {"enable-mob-ai", "true", PropertyKind::Bool, 0, 0, nullptr,
-             "off, mobs stop acting"},
-            {"enable-natural-spawning", "true", PropertyKind::Bool, 0, 0, nullptr,
-             "off, mobs stop spawning by themselves"},
-            {"enable-nether", "true", PropertyKind::Bool, 0, 0, nullptr,
-             "off, nether portals still light but take nobody to the Nether"},
-            {"enable-end", "true", PropertyKind::Bool, 0, 0, nullptr,
-             "off, end portals still open but take nobody to the End"},
-            {"enable-lan-visibility", "true", PropertyKind::Bool, 0, 0, nullptr,
-             "NetherNet only: off, the server is not listed on the local network, and the other worlds hosted on this "
-             "machine can take players from it; the address of the server still works"},
-            {"view-distance", "32", PropertyKind::Int, 4, 96, nullptr,
-             "chunks sent around each player"},
-            {"tick-distance", "4", PropertyKind::Int, 4, 12, nullptr,
-             "chunks simulated around each player"},
-            {"server-performance-warning-threshold-ms", "125", PropertyKind::Int, -UNBOUNDED - 1, UNBOUNDED, nullptr,
-             "tick length in milliseconds past which the players are warned, 0 or less never warns"},
-            {"server-performance-warning-cooldown-minutes", "2", PropertyKind::Int, 0, UNBOUNDED, nullptr,
-             "minutes before the players are warned again"},
-            {"player-idle-timeout", "30", PropertyKind::Int, 0, UNBOUNDED, nullptr,
-             "minutes of idleness before a player is kicked, 0 never kicks"},
-            {"max-threads", "8", PropertyKind::Int, 0, 256, nullptr,
-             "threads loading and generating chunks, 0 picks by itself"},
-            {"chunk-encode-threads", "0", PropertyKind::Int, 0, 64, nullptr,
-             "Falcon only: threads encoding chunk packets beside the main thread, 0 leaves it to the main thread"},
-            {"autosave-interval", "6000", PropertyKind::Int, 0, UNBOUNDED, nullptr,
-             "ticks between two autosaves, 0 disables"},
-            {"save-journal", "true", PropertyKind::Bool, 0, 0, nullptr,
-             "Falcon only: on, a crash during a save never leaves the worlds and the players apart; off, saves write "
-             "less to the disk, but a crash can lose or duplicate items. Plugin transactions always use it"},
-            {"max-pending-ticks-per-chunk", "32768", PropertyKind::Int, 0, UNBOUNDED, nullptr,
-             "Falcon only: block ticks a chunk can have waiting; a machine built to flood it cannot fill the memory. 0 "
-             "sets no limit, as Bedrock Dedicated Server"},
-            {"level-name", "Bedrock level", PropertyKind::String, 0, 0, nullptr,
-             "folder of the default world under worlds/"},
-            {"level-seed", "", PropertyKind::String, 0, 0, nullptr,
-             "seed of a new world, empty for a random one"},
-            {"worlds-autoload", "", PropertyKind::String, 0, 0, nullptr,
-             "extra world folders loaded at startup, comma separated"},
-            {"default-player-permission-level", "member", PropertyKind::Enum, 0, 0, "visitor,member,operator",
-             "permission of the players who are not operators"},
-            {"op-permission-level", "operator", PropertyKind::Enum, 0, 0, "operator,admin,host,owner",
-             "highest rank /op may grant"},
-            {"texturepack-required", "false", PropertyKind::Bool, 0, 0, nullptr,
-             "on, players must accept the server's resource packs to join"},
-            {"encrypt-all-resource-packs", "false", PropertyKind::Bool, 0, 0, nullptr,
-             "on, every resource pack of the server and of its plugins is sent encrypted. A pack without a .key file gets "
-             "a random key, kept in resource_pack_keys. Leave it off for packs players download from a CDN"},
-            {"plugin-resource-packs-required", "true", PropertyKind::Bool, 0, 0, nullptr,
-             "require the entire pack offer when a plugin bundles a resource pack. Off leaves texturepack-required in effect"},
-            {"content-log-file-enabled", "false", PropertyKind::Bool, 0, 0, nullptr,
-             "on, what the server's packs and scripts log is also written to a file of the logs folder"},
-            {"content-log-console-output-enabled", "false", PropertyKind::Bool, 0, 0, nullptr,
-             "off, the server says so at startup; what packs and scripts log is shown in the console either way"},
-            {"content-log-level", "info", PropertyKind::Enum, 0, 0, "error,warning,info,verbose",
-             "least serious message written to the content log file"},
-            {"compression-threshold", "1", PropertyKind::Int, 0, 65535, nullptr,
-             "size in bytes from which packets are compressed, 0 or 1 compresses them all"},
-            {"compression-algorithm", "zlib", PropertyKind::Enum, 0, 0, "zlib,snappy",
-             "algorithm compressing the packets"},
-            {"any-version", "false", PropertyKind::Bool, 0, 0, nullptr,
-             "on, clients of other protocol versions may join; only with allow-unofficial-clients on too"},
-            {"chat-restriction", "None", PropertyKind::Enum, 0, 0, "None,Dropped,Disabled",
-             "what clients are told about chat: None leaves it open, Dropped drops the players' messages, Disabled "
-             "hides it; the server itself drops nothing"},
-            {"disable-player-interaction", "false", PropertyKind::Bool, 0, 0, nullptr,
-             "on, clients are told to ignore the other players when they interact with the world"},
-            {"client-side-chunk-generation-enabled", "false", PropertyKind::Bool, 0, 0, nullptr,
-             "on, clients generate their chunks locally and the server sends fewer"},
-            {"client-side-chunk-generation-server-structures",
-             "village,temple,shipwreck,monument,ancient_city,trial_chambers", PropertyKind::String, 0, 0, nullptr,
-             "Falcon only: structures whose chunks stay on the server under client side generation, because Falcon "
-             "does not generate them exactly yet"},
-            {"block-network-ids-are-hashes", "true", PropertyKind::Bool, 0, 0, nullptr,
-             "on, clients are told that block network ids are hashes of the block states"},
-            {"sub-chunk-requests-enabled", "true", PropertyKind::Bool, 0, 0, nullptr,
-             "Falcon only: on, clients ask for a chunk section by section, as from the game's own server; off, they "
-             "get it whole and show it before its light is worked out: dark patches in the distance"},
-            {"disable-custom-skins", "false", PropertyKind::Bool, 0, 0, nullptr,
-             "on, clients are told not to show custom skins"},
-            {"allow-unofficial-clients", "false", PropertyKind::Bool, 0, 0, nullptr,
-             "off, a client that does not behave as the game does is refused or removed"},
-            {"allow-lan-without-identity", "true", PropertyKind::Bool, 0, 0, nullptr,
-             "on, connections from the local network may leave out the proof the game does not send from the LAN "
-             "worlds list; online-mode still checks who the player is"},
-            {"proxy-mode", "false", PropertyKind::Bool, 0, 0, nullptr,
-             "Falcon only: on, players join through the proxies of trusted-proxies and through nothing else, and keep "
-             "their own Xbox account and address; needs allow-unofficial-clients, and a plugin that reads the logins "
-             "of that proxy"},
-            {"trusted-proxies", "", PropertyKind::String, 0, 0, nullptr,
-             "Falcon only: with proxy-mode, exact addresses the proxies connect from, comma separated. Whoever "
-             "connects from one of them can be any player"},
-            {"emit-server-telemetry", "false", PropertyKind::Bool, 0, 0, nullptr,
-             "on, the server reports its version, system, player count and check counts to the Falcon service"},
-            {"check-version-updates", "true", PropertyKind::Bool, 0, 0, nullptr,
-             "off, the server does not ask GitHub which Falcon release, or nightly for a nightly, is the latest"},
-            {"auto-update", "off", PropertyKind::Enum, 0, 0, "off,release,nightly",
-             "which builds the server installs by itself: the releases, or the nightlies too. It downloads a new one while "
-             "it runs, which starts with the next restart. The build before is kept beside it and comes back by itself "
-             "when the new one crashes as it starts"},
-            {"disable-client-vibrant-visuals", "true", PropertyKind::Bool, 0, 0, nullptr,
-             "on, clients are told not to use vibrant visuals"},
-            {"skin-change-cooldown", "30", PropertyKind::Int, 0, UNBOUNDED, nullptr,
-             "seconds a player waits between two skin changes"},
-            {"keep-item-cooldowns", "false", PropertyKind::Bool, 0, 0, nullptr,
-             "Falcon only: on, a player who leaves finds their item cooldowns where they were on their return; off, "
-             "they are gone, as on the official server"},
-            {"spawn-protection", "16", PropertyKind::Int, 0, UNBOUNDED, nullptr,
-             "blocks protected on each side of the spawn, a square, from non-operators and indirect changes including "
-             "blasts, fire, fluids and pistons. 0 protects only the spawn column"},
-            {"spawn-protection-center", "block", PropertyKind::Enum, 0, 0, "block,corner",
-             "block: the protected square has the spawn block in its middle, 33 by 33 blocks for 16. corner: its middle is "
-             "the exact spawn coordinates, 32 by 32 blocks for 16, for a spawn built around the corner of four blocks"},
-            {"spawn-protection-operators", "always", PropertyKind::Enum, 0, 0, "always,creative",
-             "always: operators build and use blocks in the protected spawn in any game mode. creative: only in creative, "
-             "in survival they are held off like everyone"},
-            {"movement-simulation", "false", PropertyKind::Bool, 0, 0, nullptr,
-             "on, the server replays player movement and corrects the clients that diverge"},
-            // former name of movement-simulation: still read, no longer generated
-            {"simulation", "true", PropertyKind::Bool, 0, 0, nullptr,
-             "former name of movement-simulation, still read, no longer generated"},
-            {"server-authoritative-movement-strict", "false", PropertyKind::Bool, 0, 0, nullptr,
-             "on, movement-simulation corrects smaller differences too; no effect without it"},
-            {"server-authoritative-dismount-strict", "false", PropertyKind::Bool, 0, 0, nullptr,
-             "on, the server decides where a player lands when leaving a mount"},
-            {"server-authoritative-entity-interactions-strict", "false", PropertyKind::Bool, 0, 0, nullptr,
-             "accepted for the files of the official server, no effect yet"},
-            {"server-authoritative-block-breaking", "false", PropertyKind::Bool, 0, 0, nullptr,
-             "on, the server breaks the block when its own count of the progress is done"},
-            {"server-authoritative-block-breaking-range-scalar", "1.5", PropertyKind::Float, 1, 0, nullptr,
-             "multiplier of the reach allowed for block breaking, above 1; only with "
-             "server-authoritative-block-breaking on"},
-            {"server-authoritative-block-breaking-pick-range-scalar", "1.5", PropertyKind::Float, 0, 0, nullptr,
-             "the official server's name for server-authoritative-block-breaking-range-scalar"},
-            {"server-build-radius-ratio", "Disabled", PropertyKind::String, 0, 0, nullptr,
-             "share of the view the server builds itself under client side generation, from 0 to 1; Disabled follows "
-             "the hardware of each client"},
-            {"player-position-acceptance-threshold", "0.5", PropertyKind::Float, 0, 0, nullptr,
-             "squared distance in blocks a client may drift before movement-simulation corrects it"},
-            {"player-tick-throttled-input-batch-size", "-1", PropertyKind::Int, -1, UNBOUNDED, nullptr,
-             "movement inputs a late player may have waiting, the oldest are dropped past it; -1 for no limit"},
-            {"player-tick-throttled-max-tick-credits", "-1", PropertyKind::Int, -1, UNBOUNDED, nullptr,
-             "ticks a late player may catch up on, -1 for no limit"},
-            {"player-movement-action-direction-threshold", "0.85", PropertyKind::Float, 0, 0, nullptr,
-             "how straight a player must look at what they attack, from 0 to 1"},
-            {"predicted-knockback", "false", PropertyKind::Bool, 0, 0, nullptr,
-             "Falcon only: on, the others see a player with a ping of 50 ms or more fly off as soon as "
-             "it is hit, then slide to where it really is; hits follow what the attacker sees"},
-            {"predicted-knockback-max-ping", "500", PropertyKind::Int, 50, 1000, nullptr,
-             "ping in milliseconds over which a player is shown where it really is, as without predicted-knockback: the "
-             "higher, the more of its way is a guess"},
-            {"allow-inbound-script-debugging", "false", PropertyKind::Bool, 0, 0, nullptr,
-             "accepted for the files of the official server, no effect yet"},
-            {"allow-outbound-script-debugging", "false", PropertyKind::Bool, 0, 0, nullptr,
-             "accepted for the files of the official server, no effect yet"},
-            {"script-debugger-auto-attach", "disabled", PropertyKind::String, 0, 0, nullptr,
-             "accepted for the files of the official server, no effect yet"},
-            {"disable-persona", "false", PropertyKind::Bool, 0, 0, nullptr,
-             "accepted for the files of the official server, no effect yet"},
-            {"fluid-budget-ms", "20", PropertyKind::Int, -1, UNBOUNDED, nullptr,
-             "accepted for the files of the official server, no effect yet"},
-            {"auto-compaction-interval", "360", PropertyKind::Int, 0, UNBOUNDED, nullptr,
-             "seconds between two compactions of the world's database, done when the world is quiet; 0 never compacts"},
-            {"max-inbound-packets-per-second", "2500", PropertyKind::Int, 0, UNBOUNDED, nullptr,
-             "packets one client may send per second before it is disconnected, 0 for no limit"},
-            // a new name for max-game-packets-per-second: the 80 it wrote in the files refused players breaking
-            // blocks fast in creative
-            {"max-player-packets-per-second", "400", PropertyKind::Int, 0, UNBOUNDED, nullptr,
-             "packets one player may send per second on average before being disconnected, with a reserve for lag "
-             "spikes; chunk, pack and latency packets are not counted, 0 for no limit"},
-            {"max-commands-per-second", "10", PropertyKind::Int, 0, UNBOUNDED, nullptr,
-             "commands one player may run per second, 0 for no limit"},
-            {"disabled-commands", "", PropertyKind::String, 0, 0, nullptr,
-             "commands closed to players who are not operators, comma separated; me,tell stops the messages sent "
-             "outside the chat"},
-            {"max-chat-messages-per-second", "2", PropertyKind::Int, 0, UNBOUNDED, nullptr,
-             "chat messages one player may send per second, 0 for no limit"},
-            {"max-form-responses-per-second", "20", PropertyKind::Int, 0, UNBOUNDED, nullptr,
-             "form responses one player may send per second, 0 for no limit"},
-            {"max-movement-packets-per-second", "40", PropertyKind::Int, 0, UNBOUNDED, nullptr,
-             "movement packets one player may send per second, 0 for no limit"},
-            {"max-chat-message-length", "512", PropertyKind::Int, 0, UNBOUNDED, nullptr,
-             "bytes of a chat message, a longer one is dropped; 0 for no limit"},
-            {"wasm-plugin-memory-mb", "64", PropertyKind::Int, 1, 4096, nullptr,
-             "memory one WebAssembly plugin may use, in megabytes"},
-            {"wasm-plugin-fuel", "10000000", PropertyKind::Int, 1, UNBOUNDED, nullptr,
-             "fuel units one call into a WebAssembly plugin may burn"},
-            {"wasm-plugin-disk-mb", "64", PropertyKind::Int, 1, 65536, nullptr,
-             "disk space the data folder of one WebAssembly plugin may use, in megabytes"},
-            {"transport", "nethernet", PropertyKind::Enum, 0, 0, "nethernet",
-             "network transport the players connect over"},
-            {"signaling-certificate", "", PropertyKind::String, 0, 0, nullptr,
-             "Falcon only: PEM chain and key for https on the signaling port; the game tries https before http"},
-            {"signaling-private-key", "", PropertyKind::String, 0, 0, nullptr,
-             "private key matching signaling-certificate"},
-            {"signaling-extra-port", "0", PropertyKind::Int, 0, 65535, nullptr,
-             "Falcon only: second signaling listener, 0 for none; the game tries 443 and 80 by itself only when "
-             "server-port is 19132"},
-            {"signaling-acme-domain", "", PropertyKind::String, 0, 0, nullptr,
-             "Falcon only: domain the players type, empty for no ACME; the certificate lands in certificates/"},
-            {"signaling-acme-email", "", PropertyKind::String, 0, 0, nullptr,
-             "contact email of the ACME account"},
-            {"signaling-acme-directory", "https://acme-v02.api.letsencrypt.org/directory", PropertyKind::String, 0, 0,
-             nullptr, "ACME directory the certificate is requested from"},
-            {"signaling-acme-challenge", "tls-alpn-01", PropertyKind::Enum, 0, 0, "tls-alpn-01,http-01",
-             "tls-alpn-01 answers on TCP 443, http-01 on TCP 80"}};
+    static const std::vector<PropertyDefinition> definitions = [] {
+        // the definitions point into it: a deque moves nothing
+        static std::deque<std::string> texts;
+        const auto keep = [](std::string text) { return texts.emplace_back(std::move(text)).c_str(); };
+
+        std::vector<PropertyDefinition> result;
+        for (const falcon::ConfigLabel &label: ServerProperties::labels())
+            result.push_back(PropertyDefinition{keep(label.key), keep(textOf(*label.fallback)), kindOf(label),
+                                                label.range ? (int) label.range->min : 0,
+                                                label.range ? (int) label.range->max : 0,
+                                                label.choices.empty() ? nullptr : keep(join(label.choices)),
+                                                keep(label.description)});
+        return result;
+    }();
 
     return definitions;
 }
@@ -343,7 +179,7 @@ std::string PropertiesSettings::getDefaultContents() {
 }
 
 PropertiesSettings::PropertiesSettings() : mLoaded(false) {
-    _resolveTickSettings();
+    _resolveValues();
 }
 
 PropertiesSettings::PropertiesSettings(const std::string &path) : mLoaded(false) {
@@ -425,59 +261,41 @@ void PropertiesSettings::_validate() {
     }
 }
 
-void PropertiesSettings::_resolveTickSettings() {
-    mTickDistance = getInt("tick-distance");
-    mServerPerformanceWarningThresholdMs = getInt("server-performance-warning-threshold-ms");
-    mServerPerformanceWarningCooldownMinutes = getInt("server-performance-warning-cooldown-minutes");
-    mPlayerPositionAcceptanceThreshold = getFloat("player-position-acceptance-threshold");
-    mPlayerMovementActionDirectionThreshold = getFloat("player-movement-action-direction-threshold");
-    mPredictedKnockback = getBool("predicted-knockback");
-    mPredictedKnockbackMaxPing = getInt("predicted-knockback-max-ping");
-    mPlayerTickThrottledInputBatchSize = getInt("player-tick-throttled-input-batch-size");
-    mPlayerTickThrottledMaxTickCredits = getInt("player-tick-throttled-max-tick-credits");
-    mDisabledCommands = _getList("disabled-commands");
-}
+void PropertiesSettings::_resolveValues() {
+    falcon::ConfigNode node = falcon::ConfigNode::map();
+    for (const PropertyDefinition &definition: getDefinitions()) {
+        const auto found = mProperties.find(definition.mKey);
+        // setProperty takes any text: a wrong one counts as the default until load reports it
+        if (found == mProperties.end() || !_isValidValue(definition, found->second))
+            continue;
 
-void PropertiesSettings::_resolveMovementSettings() {
-    mServerAuthoritativeMovementStrict = getBool("server-authoritative-movement-strict");
+        const std::string &value = found->second;
+        switch (definition.mKind) {
+            case PropertyKind::Bool:
+                node.set(definition.mKey, value == "true" || value == "1");
+                break;
+            case PropertyKind::Int:
+                node.set(definition.mKey, std::atoi(value.c_str()));
+                break;
+            case PropertyKind::Float:
+                node.set(definition.mKey, std::atof(value.c_str()));
+                break;
+            default:
+                node.set(definition.mKey, value);
+        }
+    }
+
+    ServerProperties values = ServerProperties::read(node);
     // a file predating movement-simulation keeps its behaviour: the former name if set, else strict mode:
     // it asks for the simulation, and used to get it by default
-    if (hasProperty("movement-simulation"))
-        mMovementSimulation = getBool("movement-simulation");
-    else if (hasProperty("simulation"))
-        mMovementSimulation = getBool("simulation");
-    else
-        mMovementSimulation = mServerAuthoritativeMovementStrict;
-}
+    if (!hasProperty("movement-simulation"))
+        values.mMovementSimulation = hasProperty("simulation") ? values.mSimulation : values.mMovementStrict;
+    // Falcon's spelling first; the BDS pick-range spelling stays for existing files
+    if (!hasProperty("server-authoritative-block-breaking-range-scalar"))
+        values.mBlockBreakingRangeScalar = values.mBlockBreakingPickRangeScalar;
 
-std::vector<std::string> PropertiesSettings::getAutoloadWorlds() const {
-    return _getList("worlds-autoload");
-}
-
-std::vector<std::string> PropertiesSettings::getTrustedProxies() const {
-    return _getList("trusted-proxies");
-}
-
-std::vector<std::string> PropertiesSettings::_getList(const std::string &key) const {
-    std::vector<std::string> names;
-    std::stringstream list(getString(key));
-    std::string name;
-    while (std::getline(list, name, ',')) {
-        const size_t first = name.find_first_not_of(" \t");
-        const size_t last = name.find_last_not_of(" \t");
-        if (first != std::string::npos)
-            names.push_back(name.substr(first, last - first + 1));
-    }
-    return names;
-}
-
-TransportLayer PropertiesSettings::getTransportLayer() const {
-    const std::string value = getString("transport");
-
-    if (value.empty() || value == "nethernet")
-        return TransportLayer::NetherNet;
-
-    return TransportLayer::Unknown;
+    mDisabledCommands = split(values.mDisabledCommands);
+    mValues = std::make_shared<const ServerProperties>(std::move(values));
 }
 
 namespace {
@@ -550,7 +368,7 @@ bool PropertiesSettings::load(const std::string &path) {
     }
 
     if (!file.is_open()) {
-        _resolveTickSettings();
+        _resolveValues();
         return false;
     }
 
@@ -577,8 +395,7 @@ bool PropertiesSettings::load(const std::string &path) {
     }
 
     _validate();
-    _resolveMovementSettings();
-    _resolveTickSettings();
+    _resolveValues();
 
     mLoaded = true;
     return true;
@@ -586,8 +403,7 @@ bool PropertiesSettings::load(const std::string &path) {
 
 bool PropertiesSettings::setProperty(const std::string &key, const std::string &value) {
     mProperties[key] = value;
-    _resolveMovementSettings();
-    _resolveTickSettings();
+    _resolveValues();
 
     std::vector<std::string> lines;
     bool replaced = false;
@@ -637,7 +453,7 @@ std::vector<std::string> PropertiesSettings::addMissingProperties() {
             continue;
 
         // its value follows another setting while the file lacks it: the one in use is kept
-        const std::string value = key == "movement-simulation" ? (mMovementSimulation ? "true" : "false")
+        const std::string value = key == "movement-simulation" ? (getMovementSimulation() ? "true" : "false")
                                                                : definition.mDefault;
         contents += std::string("# ") + definition.mDescription + "\n" + key + "=" + value + "\n";
         missing.emplace_back(key, value);
@@ -704,21 +520,200 @@ bool PropertiesSettings::hasProperty(const std::string &key) const {
     return mProperties.find(key) != mProperties.end();
 }
 
-std::string PropertiesSettings::getString(const std::string &key, const std::string &defaultValue) const {
-    auto it = mProperties.find(key);
-    return it == mProperties.end() ? defaultValue : it->second;
+std::string PropertiesSettings::getServerName() const {
+    return mValues->mServerName;
 }
 
-int PropertiesSettings::getInt(const std::string &key, int defaultValue) const {
-    auto it = mProperties.find(key);
-    if (it == mProperties.end() || it->second.empty())
-        return defaultValue;
+std::string PropertiesSettings::getLanguage() const {
+    return mValues->mLanguage;
+}
 
-    return atoi(it->second.c_str());
+bool PropertiesSettings::getForceGameType() const {
+    return mValues->mForceGameMode;
+}
+
+bool PropertiesSettings::getAllowCheats() const {
+    return mValues->mAllowCheats;
+}
+
+int PropertiesSettings::getMaxPlayers() const {
+    return mValues->mMaxPlayers;
+}
+
+bool PropertiesSettings::getOnlineMode() const {
+    return mValues->mOnlineMode;
+}
+
+bool PropertiesSettings::getNetworkEncryption() const {
+    return mValues->mNetworkEncryption;
+}
+
+bool PropertiesSettings::getAllowList() const {
+    return mValues->mAllowList;
+}
+
+unsigned short PropertiesSettings::getServerPort() const {
+    return (unsigned short) mValues->mServerPort;
+}
+
+unsigned short PropertiesSettings::getServerPortV6() const {
+    return (unsigned short) mValues->mServerPortV6;
+}
+
+std::string PropertiesSettings::getSignalingCertificate() const {
+    return mValues->mSignalingCertificate;
+}
+
+std::string PropertiesSettings::getSignalingPrivateKey() const {
+    return mValues->mSignalingPrivateKey;
+}
+
+unsigned short PropertiesSettings::getSignalingExtraPort() const {
+    return (unsigned short) mValues->mSignalingExtraPort;
+}
+
+std::string PropertiesSettings::getSignalingAcmeDomain() const {
+    return mValues->mSignalingAcmeDomain;
+}
+
+std::string PropertiesSettings::getSignalingAcmeEmail() const {
+    return mValues->mSignalingAcmeEmail;
+}
+
+std::string PropertiesSettings::getSignalingAcmeDirectory() const {
+    return mValues->mSignalingAcmeDirectory;
+}
+
+std::string PropertiesSettings::getSignalingAcmeChallenge() const {
+    return mValues->mSignalingAcmeChallenge;
+}
+
+bool PropertiesSettings::getEnableRedstone() const {
+    return mValues->mEnableRedstone;
+}
+
+bool PropertiesSettings::getEnableMobAi() const {
+    return mValues->mEnableMobAi;
+}
+
+bool PropertiesSettings::getEnableNaturalSpawning() const {
+    return mValues->mEnableNaturalSpawning;
+}
+
+bool PropertiesSettings::getEnableNether() const {
+    return mValues->mEnableNether;
+}
+
+bool PropertiesSettings::getEnableEnd() const {
+    return mValues->mEnableEnd;
+}
+
+bool PropertiesSettings::getEnableLanVisibility() const {
+    return mValues->mEnableLanVisibility;
+}
+
+int PropertiesSettings::getViewDistance() const {
+    return mValues->mViewDistance;
+}
+
+int PropertiesSettings::getTickDistance() const {
+    return mValues->mTickDistance;
+}
+
+int PropertiesSettings::getPlayerIdleTimeout() const {
+    return mValues->mPlayerIdleTimeout;
+}
+
+int PropertiesSettings::getServerPerformanceWarningThresholdMs() const {
+    return mValues->mPerformanceWarningThresholdMs;
+}
+
+int PropertiesSettings::getServerPerformanceWarningCooldownMinutes() const {
+    return mValues->mPerformanceWarningCooldownMinutes;
+}
+
+int PropertiesSettings::getMaxThreads() const {
+    return mValues->mMaxThreads;
+}
+
+int PropertiesSettings::getChunkEncodeThreads() const {
+    return mValues->mChunkEncodeThreads;
+}
+
+int PropertiesSettings::getAutoSaveInterval() const {
+    return mValues->mAutoSaveInterval;
+}
+
+size_t PropertiesSettings::getMaxPendingTicksPerChunk() const {
+    return (size_t) mValues->mMaxPendingTicksPerChunk;
+}
+
+bool PropertiesSettings::getSaveJournal() const {
+    return mValues->mSaveJournal;
+}
+
+std::string PropertiesSettings::getLevelName() const {
+    return mValues->mLevelName;
+}
+
+std::string PropertiesSettings::getLevelSeed() const {
+    return mValues->mLevelSeed;
+}
+
+std::vector<std::string> PropertiesSettings::getAutoloadWorlds() const {
+    return split(mValues->mWorldsAutoload);
+}
+
+std::vector<std::string> PropertiesSettings::getTrustedProxies() const {
+    return split(mValues->mTrustedProxies);
+}
+
+bool PropertiesSettings::getTexturePackRequired() const {
+    return mValues->mTexturePackRequired;
+}
+
+bool PropertiesSettings::getPluginResourcePacksRequired() const {
+    return mValues->mPluginResourcePacksRequired;
+}
+
+bool PropertiesSettings::getEncryptAllResourcePacks() const {
+    return mValues->mEncryptAllResourcePacks;
+}
+
+bool PropertiesSettings::isAnyVersionRequested() const {
+    return mValues->mAnyVersion;
+}
+
+bool PropertiesSettings::getContentLogFileEnabled() const {
+    return mValues->mContentLogFileEnabled;
+}
+
+bool PropertiesSettings::getContentLogConsoleOutputEnabled() const {
+    return mValues->mContentLogConsoleOutputEnabled;
+}
+
+unsigned short PropertiesSettings::getCompressionThreshold() const {
+    return (unsigned short) mValues->mCompressionThreshold;
+}
+
+bool PropertiesSettings::getDisablePlayerInteraction() const {
+    return mValues->mDisablePlayerInteraction;
+}
+
+bool PropertiesSettings::getClientSideChunkGenerationEnabled() const {
+    return mValues->mClientSideChunkGeneration;
+}
+
+bool PropertiesSettings::getSubChunkRequestsEnabled() const {
+    return mValues->mSubChunkRequestsEnabled;
+}
+
+std::string PropertiesSettings::getClientSideChunkGenerationServerStructures() const {
+    return mValues->mClientSideChunkGenerationServerStructures;
 }
 
 float PropertiesSettings::getServerBuildRadiusRatio() const {
-    const std::string value = getString("server-build-radius-ratio");
+    const std::string &value = mValues->mServerBuildRadiusRatio;
     if (value.empty() || value == "Disabled")
         return -1.0f;
 
@@ -730,83 +725,182 @@ float PropertiesSettings::getServerBuildRadiusRatio() const {
     return ratio;
 }
 
-float PropertiesSettings::getFloat(const std::string &key, float defaultValue) const {
-    auto it = mProperties.find(key);
-    if (it == mProperties.end() || it->second.empty())
-        return defaultValue;
-
-    return (float) atof(it->second.c_str());
+bool PropertiesSettings::getBlockNetworkIdsAreHashes() const {
+    return mValues->mBlockNetworkIdsAreHashes;
 }
 
-bool PropertiesSettings::getBool(const std::string &key, bool defaultValue) const {
-    auto it = mProperties.find(key);
-    if (it == mProperties.end() || it->second.empty())
-        return defaultValue;
-
-    return it->second == "true" || it->second == "1";
+bool PropertiesSettings::getDisableCustomSkins() const {
+    return mValues->mDisableCustomSkins;
 }
 
-std::string PropertiesSettings::getString(const char *key) const {
-    const PropertyDefinition *definition = findDefinition(key);
-    return getString(key, definition == nullptr ? std::string() : definition->mDefault);
+bool PropertiesSettings::getEmitServerTelemetry() const {
+    return mValues->mEmitServerTelemetry;
 }
 
-int PropertiesSettings::getInt(const char *key) const {
-    const PropertyDefinition *definition = findDefinition(key);
-    const int fallback = definition == nullptr ? 0 : atoi(definition->mDefault);
-    return getInt(key, fallback);
+bool PropertiesSettings::getCheckVersionUpdates() const {
+    return mValues->mCheckVersionUpdates;
 }
 
-float PropertiesSettings::getFloat(const char *key) const {
-    const PropertyDefinition *definition = findDefinition(key);
-    const float fallback = definition == nullptr ? 0.0f : (float) atof(definition->mDefault);
-    return getFloat(key, fallback);
+std::string PropertiesSettings::getAutoUpdate() const {
+    return mValues->mAutoUpdate;
 }
 
-bool PropertiesSettings::getBool(const char *key) const {
-    const PropertyDefinition *definition = findDefinition(key);
-    const bool fallback = definition != nullptr
-                          && (std::string(definition->mDefault) == "true" || std::string(definition->mDefault) == "1");
-    return getBool(key, fallback);
+bool PropertiesSettings::getAllowUnofficialClients() const {
+    return mValues->mAllowUnofficialClients;
+}
+
+bool PropertiesSettings::getAllowLanWithoutIdentity() const {
+    return mValues->mAllowLanWithoutIdentity;
+}
+
+bool PropertiesSettings::getProxyMode() const {
+    return mValues->mProxyMode;
+}
+
+bool PropertiesSettings::getDisableClientVibrantVisuals() const {
+    return mValues->mDisableClientVibrantVisuals;
+}
+
+int PropertiesSettings::getSkinChangeCooldown() const {
+    return mValues->mSkinChangeCooldown;
+}
+
+int PropertiesSettings::getSpawnProtection() const {
+    return mValues->mSpawnProtection;
+}
+
+bool PropertiesSettings::isSpawnProtectionForOperators() const {
+    return mValues->mSpawnProtectionOperators == "creative";
+}
+
+bool PropertiesSettings::isSpawnProtectionOnCorner() const {
+    return mValues->mSpawnProtectionCenter == "corner";
+}
+
+int PropertiesSettings::getAutoCompactionInterval() const {
+    return mValues->mAutoCompactionInterval;
+}
+
+int PropertiesSettings::getMaxGamePacketsPerSecond() const {
+    return mValues->mMaxPlayerPacketsPerSecond;
+}
+
+int PropertiesSettings::getMaxInboundPacketsPerSecond() const {
+    return mValues->mMaxInboundPacketsPerSecond;
+}
+
+int PropertiesSettings::getMaxCommandsPerSecond() const {
+    return mValues->mMaxCommandsPerSecond;
+}
+
+int PropertiesSettings::getMaxChatMessagesPerSecond() const {
+    return mValues->mMaxChatMessagesPerSecond;
+}
+
+int PropertiesSettings::getMaxFormResponsesPerSecond() const {
+    return mValues->mMaxFormResponsesPerSecond;
+}
+
+int PropertiesSettings::getMaxMovementPacketsPerSecond() const {
+    return mValues->mMaxMovementPacketsPerSecond;
+}
+
+int PropertiesSettings::getMaxChatMessageLength() const {
+    return mValues->mMaxChatMessageLength;
+}
+
+int PropertiesSettings::getWasmPluginMemoryMb() const {
+    return mValues->mWasmPluginMemoryMb;
+}
+
+int PropertiesSettings::getWasmPluginFuel() const {
+    return mValues->mWasmPluginFuel;
+}
+
+int PropertiesSettings::getWasmPluginDiskMb() const {
+    return mValues->mWasmPluginDiskMb;
+}
+
+float PropertiesSettings::getPlayerPositionAcceptanceThreshold() const {
+    return mValues->mPlayerPositionAcceptanceThreshold;
+}
+
+bool PropertiesSettings::getMovementSimulation() const {
+    return mValues->mMovementSimulation;
+}
+
+bool PropertiesSettings::getServerAuthoritativeMovementStrict() const {
+    return mValues->mMovementStrict;
+}
+
+bool PropertiesSettings::getServerAuthoritativeDismountStrict() const {
+    return mValues->mDismountStrict;
+}
+
+bool PropertiesSettings::getKeepItemCooldowns() const {
+    return mValues->mKeepItemCooldowns;
+}
+
+bool PropertiesSettings::getPredictedKnockback() const {
+    return mValues->mPredictedKnockback;
+}
+
+int PropertiesSettings::getPredictedKnockbackMaxPing() const {
+    return mValues->mPredictedKnockbackMaxPing;
+}
+
+float PropertiesSettings::getPlayerMovementActionDirectionThreshold() const {
+    return mValues->mPlayerMovementActionDirectionThreshold;
+}
+
+int PropertiesSettings::getPlayerTickThrottledInputBatchSize() const {
+    return mValues->mPlayerTickThrottledInputBatchSize;
+}
+
+int PropertiesSettings::getPlayerTickThrottledMaxTickCredits() const {
+    return mValues->mPlayerTickThrottledMaxTickCredits;
+}
+
+bool PropertiesSettings::getServerAuthoritativeBlockBreaking() const {
+    return mValues->mBlockBreaking;
 }
 
 float PropertiesSettings::getServerAuthoritativeBlockBreakingRangeScalar() const {
-    // Falcon's spelling first; the BDS pick-range spelling stays for existing files
-    const char *key = hasProperty("server-authoritative-block-breaking-range-scalar")
-                              ? "server-authoritative-block-breaking-range-scalar"
-                              : "server-authoritative-block-breaking-pick-range-scalar";
-    const float scalar = getFloat(key);
-    return std::isfinite(scalar) && scalar > 1.0f ? scalar : 1.5f;
+    return mValues->mBlockBreakingRangeScalar;
+}
+
+TransportLayer PropertiesSettings::getTransportLayer() const {
+    return mValues->mTransport == "nethernet" ? TransportLayer::NetherNet : TransportLayer::Unknown;
 }
 
 GameType PropertiesSettings::getGameType() const {
-    const std::string value = getString("gamemode");
+    const std::string &value = mValues->mGameMode;
 
-    if (value == "creative" || value == "1")
+    if (value == "creative")
         return GameType::Creative;
-    if (value == "adventure" || value == "2")
+    if (value == "adventure")
         return GameType::Adventure;
-    if (value == "spectator" || value == "6")
+    if (value == "spectator")
         return GameType::Spectator;
 
     return GameType::Survival;
 }
 
 Difficulty PropertiesSettings::getDifficulty() const {
-    const std::string value = getString("difficulty");
+    const std::string &value = mValues->mDifficulty;
 
-    if (value == "peaceful" || value == "0")
+    if (value == "peaceful")
         return Difficulty::Peaceful;
-    if (value == "normal" || value == "2")
+    if (value == "normal")
         return Difficulty::Normal;
-    if (value == "hard" || value == "3")
+    if (value == "hard")
         return Difficulty::Hard;
 
     return Difficulty::Easy;
 }
 
 PlayerPermission PropertiesSettings::getDefaultPlayerPermissionLevel() const {
-    const std::string value = getString("default-player-permission-level");
+    const std::string &value = mValues->mDefaultPlayerPermissionLevel;
 
     if (value == "visitor")
         return PlayerPermission::Visitor;
@@ -818,7 +912,7 @@ PlayerPermission PropertiesSettings::getDefaultPlayerPermissionLevel() const {
 
 // the highest rank /op may grant; a rank above it stays reachable by hand-editing the op list
 CommandPermission PropertiesSettings::getMaxOpPermissionLevel() const {
-    const std::string value = getString("op-permission-level");
+    const std::string &value = mValues->mOpPermissionLevel;
 
     if (value == "admin")
         return CommandPermission::Admin;
@@ -831,7 +925,7 @@ CommandPermission PropertiesSettings::getMaxOpPermissionLevel() const {
 }
 
 ContentLogLevel PropertiesSettings::getContentLogLevel() const {
-    const std::string value = getString("content-log-level");
+    const std::string &value = mValues->mContentLogLevel;
 
     if (value == "error")
         return ContentLogLevel::Error;
@@ -844,14 +938,14 @@ ContentLogLevel PropertiesSettings::getContentLogLevel() const {
 }
 
 NetworkSettingsPacket::CompressionAlgorithm PropertiesSettings::getCompressionAlgorithm() const {
-    if (getString("compression-algorithm") == "snappy")
+    if (mValues->mCompressionAlgorithm == "snappy")
         return NetworkSettingsPacket::CompressionAlgorithm::Snappy;
 
     return NetworkSettingsPacket::CompressionAlgorithm::ZLib;
 }
 
 ChatRestrictionLevel PropertiesSettings::getChatRestrictionLevel() const {
-    const std::string value = getString("chat-restriction");
+    const std::string &value = mValues->mChatRestriction;
 
     if (value == "Dropped")
         return ChatRestrictionLevel::Dropped;
